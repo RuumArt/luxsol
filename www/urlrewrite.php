@@ -1,5 +1,13 @@
 <?php
 $arUrlRewrite=array (
+  9 =>
+  array (
+    'CONDITION' => '#^/bitrix/admin/luxsol_workshop_bot\\.php(?:\\?.*)?$#D',
+    'RULE' => '',
+    'ID' => NULL,
+    'PATH' => '/local/admin/workshop_bot_access.php',
+    'SORT' => 10,
+  ),
   8 =>
   array (
     'CONDITION' => '#^/feeds/microsoft-merchant\\.xml(?:\\?.*)?$#',

@@ -23,6 +23,9 @@ if (!$USER->IsAdmin()) {
 
 Loader::includeModule('sale');
 $APPLICATION->SetTitle('Telegram-бот мастерской');
+// Keep native menu selection when the panel is opened from an older bookmark.
+$pagePath = '/bitrix/admin/luxsol_workshop_bot.php';
+$APPLICATION->SetCurPage($pagePath);
 
 $tabs = new CAdminTabControl('workshopAccessTabs', [
     ['DIV' => 'workshop_employees', 'TAB' => 'Сотрудники', 'TITLE' => 'Доступ сотрудников к боту'],
@@ -31,7 +34,7 @@ $tabs = new CAdminTabControl('workshopAccessTabs', [
     ['DIV' => 'workshop_log', 'TAB' => 'История', 'TITLE' => 'Последние изменения статусов'],
 ], true, true);
 
-$pageUrl = '/local/admin/workshop_bot_access.php?lang=' . rawurlencode(LANGUAGE_ID);
+$pageUrl = $pagePath . '?lang=' . rawurlencode(LANGUAGE_ID);
 $tabUrl = static fn(string $id): string => htmlspecialcharsbx($pageUrl . '&workshopAccessTabs_active_tab=' . $id);
 $post = static fn(string $name): string => is_string($_POST[$name] ?? null) ? $_POST[$name] : '';
 
