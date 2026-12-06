@@ -120,7 +120,9 @@ class Bot
         if($text==='/cancel'||$data==='w:inputcancel'){$this->gateway->cancelInput($actor);$this->send($actor,'Ввод отменён.');return;}
         if(!$callback&&in_array($text,['/start','/orders','/help','Заказы в работе'],true)){$this->gateway->cancelInput($actor);$this->listing($actor);return;}
         if(!$callback&&$text==='/id'){$this->send($actor,'Ваш Telegram ID: <code>'.$actor.'</code>.');return;}
+        if($data==='w:find'||$text==='/find'){$this->gateway->cancelInput($actor);$this->send($actor,'Отправьте номер заказа, например 2877.',[],$edit);return;}
         if(!$callback&&$this->gateway->pendingInput($actor,$now)){
+            if(str_starts_with($text,'/')){$this->send($actor,'Введите текст или используйте /cancel для отмены.');return;}
             $r=$this->gateway->submitInput($actor,$text,(int)($update['update_id']??-1),$now);
             if($r['result']==='issue'){$this->send($actor,'Обращение сохранено. Результат отправки менеджеру доступен в журнале.',[[self::button('Открыть обращение','w:issue:'.$r['id'].':0')]]);}
             elseif($r['result']==='note'){$o=$this->gateway->getOrder($r['order_id']);if($o){$this->card($actor,$o,0,null,'Заметка сохранена.');}}
@@ -140,7 +142,6 @@ class Bot
                 default=>'Изменение недоступно. Откройте заказ заново.',
             },[],$edit);return;
         }
-        if($data==='w:find'||$text==='/find'){$this->gateway->cancelInput($actor);$this->send($actor,'Отправьте номер заказа, например 2877.',[],$edit);return;}
         if(preg_match('/^w:list:(work|ready|pickup|mine|archive):(\d{1,10})$/D',$data,$m)){$this->listing($actor,(int)$m[2],$m[1],$edit);return;}
         if(preg_match('/^w:list:(\d{1,10})$/D',$data,$m)){$this->listing($actor,(int)$m[1],'work',$edit);return;}
         if(preg_match('/^w:issue:([a-f0-9]{32}):(\d{1,4})$/D',$data,$m)){$this->issue($actor,$m[1],(int)$m[2],$edit);return;}

@@ -154,6 +154,8 @@ $b->handle($u,1002);workshop_check('replayed issue message cannot create a dupli
 $b->handle(workshop_callback('w:resolve:'.$id,'1002'),1003);workshop_check('employee cannot close manager issue',$g->issues[$id]['STATE']==='open');
 $b->handle(workshop_callback('w:resolve:'.$id),1004);workshop_check('manager can resolve issue',$g->issues[$id]['STATE']==='closed');
 $b->handle(workshop_callback('w:problem:2876:error','1002'),1005);$b->handle(workshop_update('/cancel','1002'),1006);workshop_check('input cancellation removes pending context',!isset($g->contexts['1002']));
+$b->handle(workshop_callback('w:problem:2876:error','1002'),1006);$b->handle(workshop_update('/find','1002'),1006);
+workshop_check('search command exits text input without submitting it',!isset($g->contexts['1002'])&&count($g->issues)===1);
 $b->handle(workshop_callback('w:problem:2876:error','1002'),1007);$g->revoke('1002');$g->allowed['1002']=true;$b->handle(workshop_update('старый комментарий','1002'),1008);
 workshop_check('revoked and reenabled employee cannot submit an old input',count($g->issues)===1);
 [$g,$a,$b]=workshop_setup();$g->orders[2876]['items'][0]['photo_url']='https://luxsol.sk/upload/test/photo.jpg';$b->handle(workshop_callback('w:photos:2876:0'),1000);
