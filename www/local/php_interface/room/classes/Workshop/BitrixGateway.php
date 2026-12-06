@@ -160,6 +160,11 @@ class BitrixGateway implements Gateway
                 Workspace::assignDuringSave($actor,(int)$action['ORDER_ID']);
                 $set = $native->setField('STATUS_ID', $action['TARGET_STATUS']);
                 if (!$set->isSuccess()) { throw new \RuntimeException('Status validation failed.'); }
+                // Core ORM metadata defaults contain DateTime objects created when the entity is
+                // first loaded. A persistent worker needs a fresh timestamp for each history row.
+                foreach(['DATE_CREATE','DATE_MODIFY'] as $field){
+                    \Bitrix\Sale\Internals\OrderChangeTable::getEntity()->getField($field)->configureDefaultValue(static fn()=>new DateTime());
+                }
                 $saved = $native->save();
                 if (!$saved->isSuccess()) { throw new \RuntimeException('Native order save failed.'); }
                 $db->commitTransaction();

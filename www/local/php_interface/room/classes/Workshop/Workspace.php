@@ -164,11 +164,19 @@ class Workspace
             'text'=>(Policy::LABELS[$r['SOURCE_STATUS']]??$r['SOURCE_STATUS']).' → '.(Policy::LABELS[$r['TARGET_STATUS']]??$r['TARGET_STATUS'])];}
         $rows=\Bitrix\Sale\Internals\OrderChangeTable::getList(['filter'=>['=ORDER_ID'=>$order,'=TYPE'=>'ORDER_STATUS_CHANGED'],
             'select'=>['DATA','USER_ID','DATE_CREATE'],'order'=>['ID'=>'DESC'],'limit'=>40]);
+        $starts=array_column($history,'started');$firstBot=$starts?min($starts):PHP_INT_MAX;$paired=[];
         while($r=$rows->fetch()){
             $data=is_array($r['DATA'])?$r['DATA']:@unserialize($r['DATA'],['allowed_classes'=>false]);
             if(!is_array($data)||!isset($data['STATUS_ID'],$data['OLD_STATUS_ID'])){continue;}
             $when=$r['DATE_CREATE']->getTimestamp();$duplicate=false;
-            foreach($history as $item){if(($item['from']??null)===$data['OLD_STATUS_ID']&&($item['to']??null)===$data['STATUS_ID']&&$when>=($item['started']??$item['time'])&&$when<=$item['time']+2){$duplicate=true;break;}}
+            foreach($history as $index=>$item){
+                // Pair one native CLI row to one bot action, including older rows whose core
+                // timestamp was frozen at the persistent worker's first save. Admin rows remain.
+                if((int)$r['USER_ID']===0&&!isset($paired[$index])&&($item['from']??null)===$data['OLD_STATUS_ID']
+                    &&($item['to']??null)===$data['STATUS_ID']&&$when>=$firstBot-2&&$when<=$item['time']+2){
+                    $paired[$index]=true;$duplicate=true;break;
+                }
+            }
             if($duplicate){continue;}
             $user=(int)$r['USER_ID']>0?\Bitrix\Main\UserTable::getRow(['filter'=>['=ID'=>$r['USER_ID']],'select'=>['NAME','LAST_NAME']]):null;
             $label=$user?trim($user['NAME'].' '.$user['LAST_NAME']):'Битрикс';

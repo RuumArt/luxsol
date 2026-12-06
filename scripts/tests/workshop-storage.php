@@ -1,5 +1,5 @@
 <?php
-/** Local DB integration: access revocation and rejected confirmations only; never save an order. */
+/** Local DB integration: metadata and a rolled-back synthetic order only; no customer order changes. */
 if (PHP_SAPI!=='cli' || getenv('WORKSHOP_TEST_STORAGE')!=='Y') { exit("Explicit local test opt-in required.\n"); }
 $_SERVER['DOCUMENT_ROOT']=realpath(__DIR__.'/../../www');$_SERVER['HTTP_HOST']=$_SERVER['SERVER_NAME']='luxsol.local';$_SERVER['REQUEST_URI']='/';
 define('NO_KEEP_STATISTIC',true);define('NO_AGENT_CHECK',true);define('NOT_CHECK_PERMISSIONS',true);
@@ -54,6 +54,22 @@ try {
         $states=[];foreach(['N','Y','F','P','0'] as $state){\Bitrix\Main\Mail\Internal\EventTable::update($event->getId(),['SUCCESS_EXEC'=>$state]);$states[]=MailStatus::forOrder(2147483000)[0]['state'];}
         workshop_storage_check('mail state lookup decodes native fields and preserves delivery result',$states===['N','Y','F','P','0']);
     }finally{$db->rollbackTransaction();}
+    $db->startTransaction();
+    try{
+        $historyOrder=2147482999;$baseTime=time()-500;
+        foreach([['N','RD',0],['RD','OT',120]] as [$from,$to,$offset]){
+            Workspace::check(ActionTable::add(['TOKEN_HASH'=>hash('sha256',random_bytes(16)),'USER_ID'=>$actors[0],
+                'ACCESS_REVISION'=>'test','ORDER_ID'=>$historyOrder,'SOURCE_STATUS'=>$from,'TARGET_STATUS'=>$to,'SNAPSHOT'=>'test','STATE'=>'applied',
+                'CREATED_AT'=>\Bitrix\Main\Type\DateTime::createFromTimestamp($baseTime+$offset),
+                'UPDATED_AT'=>\Bitrix\Main\Type\DateTime::createFromTimestamp($baseTime+$offset+10),'EXPIRES_AT'=>new \Bitrix\Main\Type\DateTime()]));
+            Workspace::check(\Bitrix\Sale\Internals\OrderChangeTable::add(['ORDER_ID'=>$historyOrder,'TYPE'=>'ORDER_STATUS_CHANGED',
+                'DATA'=>serialize(['OLD_STATUS_ID'=>$from,'STATUS_ID'=>$to]),'USER_ID'=>0,'DATE_CREATE'=>\Bitrix\Main\Type\DateTime::createFromTimestamp($baseTime+10)]));
+        }
+        workshop_storage_check('legacy frozen native timestamps do not duplicate bot transitions',count(Workspace::history($historyOrder))===2);
+        Workspace::check(\Bitrix\Sale\Internals\OrderChangeTable::add(['ORDER_ID'=>$historyOrder,'TYPE'=>'ORDER_STATUS_CHANGED',
+            'DATA'=>serialize(['OLD_STATUS_ID'=>'N','STATUS_ID'=>'RD']),'USER_ID'=>1,'DATE_CREATE'=>\Bitrix\Main\Type\DateTime::createFromTimestamp($baseTime+10)]));
+        workshop_storage_check('native admin transitions remain visible in merged history',count(Workspace::history($historyOrder))===3);
+    }finally{$db->rollbackTransaction();}
     $page=$gateway->listOrders(0);
     if ($page['orders']) {
         $order=$page['orders'][0];$target=Policy::actions($order)[0];
@@ -101,9 +117,12 @@ try {
         Workspace::claim($actors[0],$id,true);
         $disabled=\Bitrix\Sale\Notify::isNotifyDisabled();\Bitrix\Sale\Notify::setNotifyDisable(true);$db->startTransaction();
         try{
-            $allowFixtureSave=true;$o=$gateway->getOrder($id);$nonce=$gateway->request($actors[0],$o,'RD',time());
+            \Bitrix\Sale\Internals\OrderChangeTable::getEntity()->getField('DATE_CREATE')->configureDefaultValue(\Bitrix\Main\Type\DateTime::createFromTimestamp(time()-3600));
+            $saveStarted=time();$allowFixtureSave=true;$o=$gateway->getOrder($id);$nonce=$gateway->request($actors[0],$o,'RD',time());
             $result=$gateway->confirm($nonce,$actors[0],time());
             workshop_storage_check('native save and auto-assignment complete atomically for isolated fixture',$result['result']==='applied'&&$gateway->getOrder($id)['status']==='RD'&&Workspace::details($id)['owner_id']===$actors[0]);
+            $nativeHistory=\Bitrix\Sale\Internals\OrderChangeTable::getRow(['filter'=>['=ORDER_ID'=>$id,'=TYPE'=>'ORDER_STATUS_CHANGED'],'order'=>['ID'=>'DESC'],'select'=>['DATE_CREATE']]);
+            workshop_storage_check('persistent-worker native history timestamps are refreshed per save',$nativeHistory['DATE_CREATE']->getTimestamp()>=$saveStarted);
         }finally{$allowFixtureSave=false;$db->rollbackTransaction();\Bitrix\Sale\Notify::setNotifyDisable($disabled);}
         workshop_storage_check('synthetic status test rolls back and sends no mail',$gateway->getOrder($id)['status']==='N'&&$mailBefore===\Bitrix\Main\Mail\Internal\EventTable::getCount());
     }else{echo "SKIP: marked local workshop fixture not found; no customer order used for metadata tests.\n";}
