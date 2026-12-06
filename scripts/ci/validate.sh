@@ -15,6 +15,7 @@ php -d short_open_tag=1 -d display_errors=0 scripts/tests/order-confirmation.php
 php -d short_open_tag=1 -d display_errors=0 scripts/tests/new-order-mail.php
 php -d short_open_tag=1 -d display_errors=0 scripts/tests/catalog-selection.php
 php -d short_open_tag=1 -d display_errors=0 scripts/tests/buyer-surnames.php
+php -d short_open_tag=1 -d display_errors=0 scripts/tests/workshop-bot.php
 php -d short_open_tag=1 -d display_errors=0 scripts/tests/price-calculator.php
 php -d short_open_tag=1 -d display_errors=0 scripts/tests/basket-area.php
 php -d short_open_tag=1 -d display_errors=0 scripts/tests/advance-invoice-reminders.php

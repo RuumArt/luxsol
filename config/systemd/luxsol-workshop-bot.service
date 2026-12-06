@@ -1,0 +1,19 @@
+[Unit]
+Description=Luxsol workshop Telegram bot
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/html/bx-site
+ExecStart=/usr/bin/php -d short_open_tag=1 /var/www/html/bx-site/local/tools/workshop_bot.php --run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

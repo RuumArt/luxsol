@@ -25,6 +25,8 @@ class MailHandlers
         foreach (CustomerNotificationTemplates::definitions() as $event => $definition) {
             $types[$event] = $definition['file'];
         }
+        // Workshop readiness has its own status; keep the old RE mapping during the explicit migration.
+        $types['SALE_STATUS_CHANGED_RD'] = 'ready-to-ship';
         $type = $types[$template['EVENT_NAME'] ?? ''] ?? null;
         if ($type === null || !str_contains((string)($template['EMAIL_TO'] ?? ''), '#EMAIL#')) {
             return;

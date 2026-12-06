@@ -4,7 +4,7 @@ namespace Room\Tools;
 class ProductionUpdatePolicy
 {
     public const TIMEZONE = 'Europe/Bratislava';
-    public const FINISHED_STATUSES = ['RE', 'LP', 'OT', 'F'];
+    public const FINISHED_STATUSES = ['RE', 'RD', 'LP', 'OT', 'F'];
 
     /** Order date is day zero. Weekends, but not public holidays, are excluded. */
     public static function dueAt(\DateTimeInterface $created): \DateTimeImmutable

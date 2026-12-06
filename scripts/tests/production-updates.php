@@ -24,7 +24,7 @@ $config = ['active_since'=>0, 'pending_statuses'=>['N','OZ']];
 $now = new DateTimeImmutable('2026-11-16 10:00 Europe/Bratislava');
 $check('unchanged initial status can receive timed mail', Policy::eligible($state, $config, $now));
 $check('paid invoice may remain in OZ', Policy::eligible(array_replace($state,['status'=>'OZ']), $config, $now));
-foreach (['RE','LP','OT','F','UNKNOWN'] as $status) {
+foreach (['RE','RD','LP','OT','F','UNKNOWN'] as $status) {
     $check('suppress finished or unknown status ' . $status, !Policy::eligible(array_replace($state,['status'=>$status]), $config, $now));
 }
 foreach (['cancelled'=>true, 'custom_net'=>false, 'email'=>'bad', 'site'=>'s2'] as $field=>$value) {
