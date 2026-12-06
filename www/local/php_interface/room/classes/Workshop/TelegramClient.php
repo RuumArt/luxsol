@@ -8,7 +8,7 @@ class TelegramClient
     public function call(string $method, array $params = []): array
     {
         if (!in_array($method, ['getMe','getWebhookInfo','getUpdates','sendMessage',
-            'answerCallbackQuery','editMessageReplyMarkup'], true)) { throw new \InvalidArgumentException('Unsupported Telegram method.'); }
+            'answerCallbackQuery','editMessageReplyMarkup','editMessageText','sendPhoto'], true)) { throw new \InvalidArgumentException('Unsupported Telegram method.'); }
         $ch = curl_init('https://api.telegram.org/bot' . $this->token . '/' . $method);
         curl_setopt_array($ch, [CURLOPT_POST=>true, CURLOPT_POSTFIELDS=>json_encode($params, JSON_THROW_ON_ERROR),
             CURLOPT_HTTPHEADER=>['Content-Type: application/json'], CURLOPT_RETURNTRANSFER=>true,

@@ -6,15 +6,16 @@ use Bitrix\Sale\Internals\StatusTable;
 
 class Installation
 {
+    private const TABLES = [AccessTable::class,ActionTable::class,TaskTable::class,JournalTable::class,ContextTable::class,IssueTable::class,DeliveryTable::class];
     public static function installTables(): void
     {
-        foreach ([AccessTable::class,ActionTable::class] as $table) {
+        foreach (self::TABLES as $table) {
             if (!Application::getConnection()->isTableExists($table::getTableName())) { $table::getEntity()->createDbTable(); }
         }
     }
     public static function requireTables(): void
     {
-        foreach ([AccessTable::class,ActionTable::class] as $table) {
+        foreach (self::TABLES as $table) {
             if (!Application::getConnection()->isTableExists($table::getTableName())) {
                 throw new \RuntimeException('Run workshop_bot.php --install first.');
             }

@@ -17,7 +17,7 @@ class BitrixGateway implements Gateway
     }
     public function isAllowed(string $actor): bool { return Access::allowed($actor); }
     public function getOrder(int $id): ?array { return $this->snapshot($id); }
-    private function snapshot(int $id, ?string $ignoreAction = null, ?Order &$native = null): ?array
+    private function snapshot(int $id, ?string $ignoreAction = null, ?Order &$native = null, bool $full = true): ?array
     {
         $native = Order::load($id);
         if (!$native || $native->getSiteId() !== 's1') { return null; }
@@ -28,8 +28,11 @@ class BitrixGateway implements Gateway
             foreach (Format::parseSizes($props['SIZES_STR'] ?? '') as $cut) {
                 if ($cut['height'] > 0 && $cut['width'] > 0 && $cut['count'] > 0) { $custom = true; }
             }
+            $model=false;$photo=$full?Pictures::forProduct((int)$item->getProductId(),$model):'';
             $items[] = ['name'=>(string)$item->getField('NAME'),'article'=>$props['ARTICUL'] ?? '',
                 'color'=>$props['COLOR'] ?? '', 'sizes'=>Format::sizes($props['SIZES_STR'] ?? ''),
+                'size_lines'=>Format::sizeLines($props['SIZES_STR']??''),
+                'photo_url'=>$photo,'photo_is_model'=>$model,
                 'product_id'=>(int)$item->getProductId(),'quantity'=>(float)$item->getQuantity()];
         }
         if (!$custom) { return null; }
@@ -58,7 +61,9 @@ class BitrixGateway implements Gateway
             'delivery_ambiguous'=>!$deliveries || in_array(1,$deliveries,true)
                 || ((bool)array_intersect($deliveries,$this->pickupIds) && !$pickup),
             'custom_net'=>$custom,'blocked_change'=>$blocked,'delivery_ids'=>$deliveries,
-            'modified'=>(string)$native->getField('DATE_UPDATE'),'items'=>$items];
+            'created_ts'=>$native->getDateInsert()->getTimestamp(),
+            'mail'=>$full?MailStatus::forOrder($id):[],
+            'modified'=>(string)$native->getField('DATE_UPDATE'),'items'=>$items]+Workspace::details($id);
     }
     public function findNumber(string $number): ?array
     {
@@ -66,15 +71,19 @@ class BitrixGateway implements Gateway
         $row = OrderTable::getRow(['filter'=>['=LID'=>'s1','=ACCOUNT_NUMBER'=>$number], 'select'=>['ID']]);
         return $row ? $this->getOrder((int)$row['ID']) : null;
     }
-    public function listOrders(int $after): array
+    public function listOrders(int $after, string $view = 'work', string $actor = ''): array
     {
+        if(!isset(Views::LABELS[$view])){$view='work';}
         $orders = []; $cursor = max(0, $after);
         do {
-            $batch = OrderTable::getList(['filter'=>['=LID'=>'s1','=CANCELED'=>'N',
-                '=STATUS_ID'=>Policy::WORKING,'>ID'=>$cursor],'order'=>['ID'=>'ASC'],'select'=>['ID'],'limit'=>25])->fetchAll();
+            $filter=['=LID'=>'s1','=CANCELED'=>'N','=STATUS_ID'=>Views::STATUSES];
+            if($cursor>0){$filter['<ID']=$cursor;}
+            $cutoff=DateTime::createFromTimestamp(time()-Settings::recentDays()*86400);
+            $filter[$view==='archive'?'<DATE_INSERT':'>=DATE_INSERT']=$cutoff;
+            $batch = OrderTable::getList(['filter'=>$filter,'order'=>['ID'=>'DESC'],'select'=>['ID'],'limit'=>25])->fetchAll();
             foreach ($batch as $row) {
-                $cursor = (int)$row['ID']; $order = $this->getOrder($cursor);
-                if ($order && Policy::actions($order)) {
+                $cursor = (int)$row['ID']; $native=null;$order = $this->snapshot($cursor,null,$native,false);
+                if ($order && Views::matches($order,$view,$actor,time(),Settings::recentDays())) {
                     if (count($orders) === 8) { return ['orders'=>$orders,'next'=>$orders[7]['id']]; }
                     $orders[] = $order;
                 }
@@ -89,7 +98,7 @@ class BitrixGateway implements Gateway
     }
     public function request(string $actor, array $order, string $target, int $now): string
     {
-        if (!$this->isAllowed($actor) || !in_array($target, Policy::actions($order), true)) {
+        if (!$this->isAllowed($actor) || !in_array($target, Policy::actions($order,$actor), true)) {
             throw new \RuntimeException('Workshop action is not allowed.');
         }
         $token = bin2hex(random_bytes(16));
@@ -148,6 +157,7 @@ class BitrixGateway implements Gateway
                     $this->saveAction($hash,['STATE'=>'stale']); $db->commitTransaction(); return ['result'=>$error];
                 }
                 // Never set RE from this integration. Native save owns emails/SMS and order history.
+                Workspace::assignDuringSave($actor,(int)$action['ORDER_ID']);
                 $set = $native->setField('STATUS_ID', $action['TARGET_STATUS']);
                 if (!$set->isSuccess()) { throw new \RuntimeException('Status validation failed.'); }
                 $saved = $native->save();
@@ -163,7 +173,16 @@ class BitrixGateway implements Gateway
             \CEventLog::Add(['SEVERITY'=>'INFO','AUDIT_TYPE_ID'=>'LUXSOL_WORKSHOP_STATUS','MODULE_ID'=>'sale',
                 'ITEM_ID'=>(string)$order['id'],'DESCRIPTION'=>'Telegram ' . $actor . ': '
                     . $order['status'] . ' -> ' . $action['TARGET_STATUS']]);
-            return ['result'=>'applied','number'=>$order['number'],'status'=>$action['TARGET_STATUS']];
+            return ['result'=>'applied','number'=>$order['number'],'status'=>$action['TARGET_STATUS'],'order_id'=>$order['id']];
         } finally { $db->unlock($lock); }
     }
+    public function isManager(string $actor): bool { return Workspace::manager($actor); }
+    public function claim(string $actor,int $order,bool $release=false): array { return Workspace::claim($actor,$order,$release); }
+    public function history(int $order): array { return Workspace::history($order); }
+    public function beginInput(string $actor,int $order,string $kind,int $now): bool { return Workspace::beginInput($actor,$order,$kind,$now); }
+    public function pendingInput(string $actor,int $now): ?array { return Workspace::pendingInput($actor,$now); }
+    public function submitInput(string $actor,string $text,int $update,int $now): array { return Workspace::submitInput($actor,$text,$update,$now); }
+    public function cancelInput(string $actor): void { Workspace::cancelInput($actor); }
+    public function issue(string $actor,string $id): ?array { return Workspace::issue($actor,$id); }
+    public function closeIssue(string $actor,string $id): bool { return Workspace::closeIssue($actor,$id); }
 }

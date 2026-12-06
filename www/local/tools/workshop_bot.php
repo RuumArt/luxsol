@@ -1,7 +1,7 @@
 <?php
 /** CLI only. Default is a local status report; no Telegram requests or order changes. */
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit('CLI only'); }
-$args = getopt('', ['install','preview','run','once','onboarding','allow-user:','revoke-user:','label:']);
+$args = getopt('', ['install','preview','run','once','onboarding','allow-user:','revoke-user:','label:','manager-ids:']);
 $_SERVER['DOCUMENT_ROOT'] = realpath(__DIR__ . '/../..');
 $_SERVER['HTTP_HOST'] = $_SERVER['SERVER_NAME'] = 'luxsol.sk'; $_SERVER['REQUEST_URI'] = '/';
 define('NO_KEEP_STATISTIC',true); define('NO_AGENT_CHECK',true); define('NOT_CHECK_PERMISSIONS',true);
@@ -12,7 +12,8 @@ use Bitrix\Main\Application;
 use Bitrix\Main\Config\Option;
 $db = Application::getConnection(); $locked = false;
 try {
-    if (isset($args['install'])) { Installation::installTables(); echo "Workshop tables installed. Bot remains disabled. No orders or notifications changed.\n"; exit; }
+    if (isset($args['install'])) { Installation::installTables(); echo "Workshop tables installed. Enable setting unchanged. No orders or notifications changed.\n"; exit; }
+    if (isset($args['manager-ids'])) { Installation::requireTables(); Settings::setManagers((string)$args['manager-ids']); echo "Workshop manager recipients saved.\n"; exit; }
     if (isset($args['allow-user']) || isset($args['revoke-user'])) {
         Installation::requireTables(); $enabled = isset($args['allow-user']);
         Access::set((string)($args['allow-user'] ?? $args['revoke-user']), $enabled, (string)($args['label'] ?? ''));
@@ -40,6 +41,7 @@ try {
     $cursorKey = 'luxsol_workshop_offset_' . $me['id'];
     $bot = new Bot(new BitrixGateway(Settings::pickupIds()), $api, $onboarding);
     do {
+        if (!$onboarding) { \Room\Workshop\Outbox::deliver($api); }
         $offset = (int)Option::get('main',$cursorKey,'0');
         $updates = $api->call('getUpdates',['offset'=>$offset,'limit'=>100,
             'timeout'=>isset($args['once'])?0:20,'allowed_updates'=>['message','callback_query']])['result'] ?? [];
@@ -48,6 +50,7 @@ try {
             $bot->handle($update);
             $offset = (int)$update['update_id'] + 1;
             Option::set('main',$cursorKey,(string)$offset);
+            if (!$onboarding) { \Room\Workshop\Outbox::deliver($api); }
         }
     } while (!isset($args['once']));
 } catch (Throwable $e) {
