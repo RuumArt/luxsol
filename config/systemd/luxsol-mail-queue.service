@@ -1,0 +1,14 @@
+[Unit]
+Description=Luxsol Bitrix mail queue
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/html/bx-site
+ExecStart=/usr/bin/php -d short_open_tag=1 /var/www/html/bx-site/local/tools/mail_queue.php --run
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true
