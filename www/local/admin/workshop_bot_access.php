@@ -1,90 +1,263 @@
 <?php
-require $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/main/include/prolog_admin_before.php';
+
+use Bitrix\Main\Loader;
+use Room\Workshop\Access;
+use Room\Workshop\AccessTable;
+use Room\Workshop\ActionTable;
+use Room\Workshop\BitrixGateway;
+use Room\Workshop\DeliveryTable;
+use Room\Workshop\Installation;
+use Room\Workshop\IssueTable;
+use Room\Workshop\Outbox;
+use Room\Workshop\Policy;
+use Room\Workshop\Settings;
+use Room\Workshop\Workspace;
+
+require $_SERVER['DOCUMENT_ROOT'] . '/bitrix/modules/main/include/prolog_admin_before.php';
 /** @var CUser $USER */
 /** @var CMain $APPLICATION */
-if (!$USER->IsAdmin()) { $APPLICATION->AuthForm('Доступ разрешён только администратору.'); }
-\Bitrix\Main\Loader::includeModule('sale');
-$APPLICATION->SetTitle('Telegram швейной мастерской — доступ сотрудников');
-$error = ''; $success = '';
+if (!$USER->IsAdmin()) {
+    $APPLICATION->AuthForm('Доступ разрешён только администратору.');
+    return;
+}
+
+Loader::includeModule('sale');
+$APPLICATION->SetTitle('Telegram-бот мастерской');
+
+$tabs = new CAdminTabControl('workshopAccessTabs', [
+    ['DIV' => 'workshop_employees', 'TAB' => 'Сотрудники', 'TITLE' => 'Доступ сотрудников к боту'],
+    ['DIV' => 'workshop_notes', 'TAB' => 'Заметки', 'TITLE' => 'Заметка для производства'],
+    ['DIV' => 'workshop_issues', 'TAB' => 'Обращения', 'TITLE' => 'Обращения сотрудников и получатели'],
+    ['DIV' => 'workshop_log', 'TAB' => 'История', 'TITLE' => 'Последние изменения статусов'],
+], true, true);
+
+$pageUrl = '/local/admin/workshop_bot_access.php?lang=' . rawurlencode(LANGUAGE_ID);
+$tabUrl = static fn(string $id): string => htmlspecialcharsbx($pageUrl . '&workshopAccessTabs_active_tab=' . $id);
+$post = static fn(string $name): string => is_string($_POST[$name] ?? null) ? $_POST[$name] : '';
+
+$success = '';
+$errors = [];
+$users = $issues = $actions = $issueDeliveries = [];
+$managers = '';
+$ready = false;
+
 try {
-    \Room\Workshop\Installation::requireTables();
+    Installation::requireTables();
+    $ready = true;
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        if (!check_bitrix_sessid()) { throw new RuntimeException('Сессия истекла. Обновите страницу.'); }
-        $action = (string)($_POST['action'] ?? '');
-        if ($action==='managers') {
-            \Room\Workshop\Settings::setManagers((string)($_POST['managers']??''));$success='Получатели обращений сохранены.';
-        } elseif ($action==='note') {
-            $order=(new \Room\Workshop\BitrixGateway())->findNumber(trim((string)($_POST['order_number']??'')));
-            if(!$order){throw new RuntimeException('Заказ с индивидуальными размерами не найден.');}
-            $r=\Room\Workshop\Workspace::setNote('admin:'.$USER->GetID(),$order['id'],(string)($_POST['note']??''),true);
-            if($r['result']!=='saved'){throw new RuntimeException('Заказ занят. Повторите сохранение.');}$success='Производственная заметка сохранена.';
-        } elseif ($action==='retry_issue') {
-            \Room\Workshop\Outbox::retry((string)($_POST['issue_id']??''));$success='Повторная отправка обращения поставлена в очередь.';
-        } else {
-        if (!in_array($action,['enable','disable'],true)) { throw new RuntimeException('Неизвестное действие.'); }
-        \Room\Workshop\Access::set((string)($_POST['telegram_id'] ?? ''), $action==='enable',
-            (string)($_POST['label'] ?? ''), (int)$USER->GetID());
-        $success = $action==='enable' ? 'Доступ сотрудника включён.' : 'Доступ отключён. Старые подтверждения отменены.';
+        if (!check_bitrix_sessid()) {
+            throw new RuntimeException('Сессия истекла. Обновите страницу.');
+        }
+
+        $action = $post('action');
+        switch ($action) {
+            case 'managers':
+                Settings::setManagers($post('managers'));
+                $success = 'Получатели обращений сохранены.';
+                break;
+            case 'note':
+                $order = (new BitrixGateway())->findNumber(trim($post('order_number')));
+                if (!$order) {
+                    throw new RuntimeException('Заказ с индивидуальными размерами не найден.');
+                }
+                $result = Workspace::setNote('admin:' . $USER->GetID(), $order['id'], $post('note'), true);
+                if ($result['result'] !== 'saved') {
+                    throw new RuntimeException('Не удалось сохранить заметку. Проверьте состояние заказа и повторите попытку.');
+                }
+                $success = 'Производственная заметка сохранена.';
+                break;
+            case 'retry_issue':
+                Outbox::retry($post('issue_id'));
+                $success = 'Повторная отправка обращения поставлена в очередь.';
+                break;
+            case 'enable':
+            case 'disable':
+                Access::set($post('telegram_id'), $action === 'enable', $post('label'), (int)$USER->GetID());
+                $success = $action === 'enable'
+                    ? 'Доступ сотрудника включён.'
+                    : 'Доступ отключён. Старые подтверждения отменены.';
+                break;
+            default:
+                throw new RuntimeException('Неизвестное действие.');
         }
     }
-    $users = \Room\Workshop\AccessTable::getList(['order'=>['UPDATED_AT'=>'DESC']])->fetchAll();
-    $actions = \Room\Workshop\ActionTable::getList(['order'=>['UPDATED_AT'=>'DESC'],'limit'=>50])->fetchAll();
-    $issues = \Room\Workshop\IssueTable::getList(['order'=>['CREATED_AT'=>'DESC'],'limit'=>50])->fetchAll();
-} catch (Throwable $e) { $error = $e->getMessage(); $users = []; $actions = []; $issues=[]; }
-require $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/main/include/prolog_admin_after.php';
-if ($error !== '') { CAdminMessage::ShowMessage(htmlspecialcharsbx($error)); }
-if ($success !== '') { echo '<p>',htmlspecialcharsbx($success),'</p>'; }
+} catch (Throwable $e) {
+    $errors[] = $e->getMessage();
+}
+
+if ($ready) {
+    try {
+        $users = AccessTable::getList(['order' => ['UPDATED_AT' => 'DESC']])->fetchAll();
+        $actions = ActionTable::getList(['order' => ['UPDATED_AT' => 'DESC'], 'limit' => 50])->fetchAll();
+        $issues = IssueTable::getList(['order' => ['CREATED_AT' => 'DESC'], 'limit' => 50])->fetchAll();
+        $managers = implode(', ', Settings::managerIds());
+        if ($issues) {
+            $deliveries = DeliveryTable::getList(['filter' => ['@ISSUE_ID' => array_column($issues, 'ID')]]);
+            while ($delivery = $deliveries->fetch()) {
+                $issueDeliveries[$delivery['ISSUE_ID']][] = $delivery;
+            }
+        }
+    } catch (Throwable $e) {
+        $errors[] = $e->getMessage();
+    }
+}
+
+$makeList = static function (string $id, array $columns): CAdminList {
+    $list = new CAdminList($id);
+    $headers = [];
+    foreach ($columns as $column => $label) {
+        $headers[] = ['id' => $column, 'content' => $label, 'default' => true];
+    }
+    $list->AddHeaders($headers);
+    return $list;
+};
+
+$employeeList = $makeList('luxsol_workshop_employees', [
+    'LABEL' => 'Сотрудник', 'USER_ID' => 'Telegram ID', 'ACTIVE' => 'Доступ', 'ACTION' => 'Действие',
+]);
+foreach ($users as $index => $employee) {
+    $active = $employee['ACTIVE'] === 'Y';
+    $row = $employeeList->AddRow($index + 1, [
+        'LABEL' => $employee['LABEL'],
+        'USER_ID' => $employee['USER_ID'],
+        'ACTIVE' => $active ? 'Включён' : 'Отключён',
+    ]);
+    $row->AddViewField('ACTION', '<input type="submit" form="workshop_employee_' . $index
+        . '" value="' . ($active ? 'Отключить' : 'Включить') . '">');
+}
+
+$deliveryLabels = [
+    'pending' => 'В очереди', 'sending' => 'Отправляется', 'sent' => 'Отправлено',
+    'uncertain' => 'Требуется проверка', 'cancelled' => 'Отменено',
+];
+$issueList = $makeList('luxsol_workshop_issues', [
+    'ORDER_ID' => 'Заказ', 'KIND' => 'Тема', 'COMMENT' => 'Комментарий',
+    'STATE' => 'Статус', 'DELIVERY' => 'Доставка менеджеру', 'ACTION' => 'Действие',
+]);
+$retryForms = [];
+foreach ($issues as $index => $issue) {
+    $messages = [];
+    foreach ($issueDeliveries[$issue['ID']] ?? [] as $delivery) {
+        $messages[] = htmlspecialcharsbx($delivery['MANAGER_ID'] . ' — ' . ($deliveryLabels[$delivery['STATE']] ?? $delivery['STATE']));
+        if (in_array($delivery['STATE'], ['sending', 'uncertain'], true)) {
+            $retryForms[$index] = $issue['ID'];
+        }
+    }
+    $row = $issueList->AddRow($index + 1, [
+        'ORDER_ID' => $issue['ORDER_ID'],
+        'KIND' => Workspace::TOPICS[$issue['KIND']] ?? $issue['KIND'],
+        'STATE' => $issue['STATE'] === 'closed' ? 'Закрыто' : 'Открыто',
+    ]);
+    $row->AddViewField('COMMENT', nl2br(htmlspecialcharsbx($issue['COMMENT'])));
+    $row->AddViewField('DELIVERY', $messages ? implode('<br>', $messages) : 'Ожидает отправки');
+    if (isset($retryForms[$index])) {
+        $row->AddViewField('ACTION', '<input type="submit" form="workshop_retry_' . $index . '" value="Повторить после сбоя">');
+    }
+}
+
+$actionLabels = [
+    'pending' => 'Ожидает подтверждения', 'applying' => 'Применяется', 'applied' => 'Применено',
+    'stale' => 'Подтверждение устарело', 'cancelled' => 'Отменено', 'uncertain' => 'Требуется проверка',
+];
+$actionList = $makeList('luxsol_workshop_actions', [
+    'UPDATED_AT' => 'Дата', 'USER_ID' => 'Telegram ID', 'ORDER_ID' => 'Заказ',
+    'STATUS' => 'Переход статуса', 'STATE' => 'Результат',
+]);
+foreach ($actions as $index => $entry) {
+    $from = Policy::LABELS[$entry['SOURCE_STATUS']] ?? $entry['SOURCE_STATUS'];
+    $to = Policy::LABELS[$entry['TARGET_STATUS']] ?? $entry['TARGET_STATUS'];
+    $actionList->AddRow($index + 1, [
+        'UPDATED_AT' => (string)$entry['UPDATED_AT'],
+        'USER_ID' => $entry['USER_ID'],
+        'ORDER_ID' => $entry['ORDER_ID'],
+        'STATUS' => $from . ' → ' . $to,
+        'STATE' => $actionLabels[$entry['STATE']] ?? $entry['STATE'],
+    ]);
+}
+
+require $_SERVER['DOCUMENT_ROOT'] . '/bitrix/modules/main/include/prolog_admin_after.php';
+foreach ($errors as $error) {
+    CAdminMessage::ShowMessage(['TYPE' => 'ERROR', 'MESSAGE' => htmlspecialcharsbx($error)]);
+}
+if ($success !== '') {
+    CAdminMessage::ShowMessage(['TYPE' => 'OK', 'MESSAGE' => htmlspecialcharsbx($success)]);
+}
+
+if ($ready):
+    $tabs->Begin();
+    $tabs->BeginNextTab();
 ?>
-<p>Сотрудник узнает свой Telegram ID командой «Старт» в боте. Доступ предоставляется каждому отдельно.</p>
-<h2>Получатели обращений</h2>
-<form method="post"><?=bitrix_sessid_post()?>
-<label>Telegram ID менеджеров через запятую <input name="managers" size="50" value="<?=htmlspecialcharsbx(implode(',',\Room\Workshop\Settings::managerIds()))?>"></label>
-<button name="action" value="managers">Сохранить получателей</button></form>
-<h2>Заметка для производства</h2>
-<p>Заметка видна сотрудникам бота. Сохраняйте здесь инструкции по изготовлению без контактов клиента и цен. Пустое поле очищает заметку.</p>
-<form method="post"><?=bitrix_sessid_post()?>
-<label>Номер заказа <input name="order_number" pattern="[1-9][0-9]{0,11}" required></label><br>
-<textarea name="note" rows="4" cols="80" maxlength="2000"></textarea><br>
-<button name="action" value="note">Сохранить заметку</button></form>
-<form method="post">
-    <?=bitrix_sessid_post()?>
-    <p><label>Telegram ID <input name="telegram_id" inputmode="numeric" pattern="[1-9][0-9]{0,18}" maxlength="19" required></label></p>
-    <p><label>Имя сотрудника <input name="label" maxlength="80" required></label></p>
-    <button name="action" value="enable">Включить доступ</button>
-</form>
-<h2>Сотрудники</h2>
-<table class="adm-list-table"><thead><tr class="adm-list-table-header"><th>Сотрудник</th><th>Telegram ID</th><th>Доступ</th><th>Действие</th></tr></thead><tbody>
-<?php foreach ($users as $employee): ?>
-<tr><td><?=htmlspecialcharsbx($employee['LABEL'])?></td><td><?=htmlspecialcharsbx($employee['USER_ID'])?></td>
-<td><?=$employee['ACTIVE']==='Y'?'Включён':'Отключён'?></td><td>
-<form method="post"><?=bitrix_sessid_post()?>
-<input type="hidden" name="telegram_id" value="<?=htmlspecialcharsbx($employee['USER_ID'])?>">
-<input type="hidden" name="label" value="<?=htmlspecialcharsbx($employee['LABEL'])?>">
-<button name="action" value="<?=$employee['ACTIVE']==='Y'?'disable':'enable'?>"><?=$employee['ACTIVE']==='Y'?'Отключить':'Включить'?></button>
-</form></td></tr>
-<?php endforeach; ?>
-</tbody></table>
-<h2>Обращения сотрудников</h2>
-<table class="adm-list-table"><thead><tr class="adm-list-table-header"><th>Заказ</th><th>Тема</th><th>Комментарий</th><th>Статус</th><th>Доставка менеджеру</th></tr></thead><tbody>
-<?php foreach($issues as $issue): ?>
-<tr><td><?=htmlspecialcharsbx((string)$issue['ORDER_ID'])?></td><td><?=htmlspecialcharsbx(\Room\Workshop\Workspace::TOPICS[$issue['KIND']]??$issue['KIND'])?></td>
-<td><?=nl2br(htmlspecialcharsbx($issue['COMMENT']))?></td><td><?=htmlspecialcharsbx($issue['STATE'])?></td><td>
-<?php $deliveries=\Room\Workshop\DeliveryTable::getList(['filter'=>['=ISSUE_ID'=>$issue['ID']]])->fetchAll();
-foreach($deliveries as $delivery){echo htmlspecialcharsbx($delivery['MANAGER_ID'].': '.$delivery['STATE']),'<br>';}
-if(!$deliveries){echo 'Ожидает настройки получателя или обработки';} ?>
-<?php if(array_filter($deliveries,static fn($r)=>in_array($r['STATE'],['sending','uncertain'],true))): ?>
-<form method="post"><?=bitrix_sessid_post()?>
-<input type="hidden" name="issue_id" value="<?=htmlspecialcharsbx($issue['ID'])?>">
-<button name="action" value="retry_issue" onclick="return confirm('Повторить отправку? После сетевого сбоя первое сообщение могло уже прийти.');">Повторить после сбоя</button></form>
-<?php endif; ?>
+<tr><td colspan="2">
+    <form method="post" action="<?=$tabUrl('workshop_employees')?>">
+        <?=bitrix_sessid_post()?>
+        <input type="hidden" name="action" value="enable">
+        <table class="adm-detail-content-table edit-table">
+            <tr><td class="adm-detail-content-cell-l" width="35%"><label for="workshop_telegram_id">Telegram ID</label></td>
+                <td class="adm-detail-content-cell-r"><input id="workshop_telegram_id" name="telegram_id" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,18}" maxlength="19" required></td></tr>
+            <tr><td class="adm-detail-content-cell-l"><label for="workshop_employee_label">Имя сотрудника</label></td>
+                <td class="adm-detail-content-cell-r"><input id="workshop_employee_label" name="label" type="text" maxlength="80" required></td></tr>
+            <tr><td></td><td class="adm-detail-content-cell-r">
+                <input type="submit" class="adm-btn-save" value="Включить доступ">
+                <p>Сотрудник может узнать свой Telegram ID командой /start в боте.</p>
+            </td></tr>
+        </table>
+    </form>
 </td></tr>
-<?php endforeach; ?></tbody></table>
-<h2>Последние действия</h2>
-<table class="adm-list-table"><thead><tr class="adm-list-table-header"><th>Дата</th><th>Telegram ID</th><th>Заказ</th><th>Статус</th><th>Результат</th></tr></thead><tbody>
-<?php foreach ($actions as $entry): ?>
-<tr><td><?=htmlspecialcharsbx((string)$entry['UPDATED_AT'])?></td><td><?=htmlspecialcharsbx($entry['USER_ID'])?></td>
-<td><?=htmlspecialcharsbx((string)$entry['ORDER_ID'])?></td><td><?=htmlspecialcharsbx($entry['SOURCE_STATUS'].' → '.$entry['TARGET_STATUS'])?></td>
-<td><?=htmlspecialcharsbx($entry['STATE'])?></td></tr>
-<?php endforeach; ?>
-</tbody></table>
-<?php require $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/main/include/epilog_admin.php'; ?>
+<tr><td colspan="2">
+    <?php $employeeList->DisplayList(['FIX_HEADER' => false, 'FIX_FOOTER' => false]); ?>
+    <?php foreach ($users as $index => $employee): ?>
+        <form id="workshop_employee_<?=$index?>" method="post" action="<?=$tabUrl('workshop_employees')?>">
+            <?=bitrix_sessid_post()?>
+            <input type="hidden" name="action" value="<?=$employee['ACTIVE'] === 'Y' ? 'disable' : 'enable'?>">
+            <input type="hidden" name="telegram_id" value="<?=htmlspecialcharsbx($employee['USER_ID'])?>">
+            <input type="hidden" name="label" value="<?=htmlspecialcharsbx($employee['LABEL'])?>">
+        </form>
+    <?php endforeach; ?>
+</td></tr>
+<?php $tabs->BeginNextTab(); ?>
+<tr><td colspan="2">
+    <form method="post" action="<?=$tabUrl('workshop_notes')?>">
+        <?=bitrix_sessid_post()?>
+        <input type="hidden" name="action" value="note">
+        <table class="adm-detail-content-table edit-table">
+            <tr><td class="adm-detail-content-cell-l" width="35%"><label for="workshop_order_number">Номер заказа</label></td>
+                <td class="adm-detail-content-cell-r"><input id="workshop_order_number" name="order_number" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,11}" maxlength="12" required></td></tr>
+            <tr><td class="adm-detail-content-cell-l"><label for="workshop_note">Производственная заметка</label></td>
+                <td class="adm-detail-content-cell-r"><textarea id="workshop_note" name="note" rows="4" cols="50" maxlength="2000"></textarea>
+                    <p>Заметка видна сотрудникам бота. Указывайте только инструкции по изготовлению. Пустое поле очищает заметку.</p></td></tr>
+            <tr><td></td><td class="adm-detail-content-cell-r"><input type="submit" class="adm-btn-save" value="Сохранить заметку"></td></tr>
+        </table>
+    </form>
+</td></tr>
+<?php $tabs->BeginNextTab(); ?>
+<tr><td colspan="2">
+    <form method="post" action="<?=$tabUrl('workshop_issues')?>">
+        <?=bitrix_sessid_post()?>
+        <input type="hidden" name="action" value="managers">
+        <table class="adm-detail-content-table edit-table">
+            <tr><td class="adm-detail-content-cell-l" width="35%"><label for="workshop_managers">Telegram ID получателей</label></td>
+                <td class="adm-detail-content-cell-r"><input id="workshop_managers" name="managers" type="text" size="40" value="<?=htmlspecialcharsbx($managers)?>">
+                    <p>Если получателей несколько, укажите их ID через запятую.</p></td></tr>
+            <tr><td></td><td class="adm-detail-content-cell-r"><input type="submit" class="adm-btn-save" value="Сохранить получателей"></td></tr>
+        </table>
+    </form>
+</td></tr>
+<tr><td colspan="2">
+    <?php $issueList->DisplayList(['FIX_HEADER' => false, 'FIX_FOOTER' => false]); ?>
+    <?php foreach ($retryForms as $index => $issueId): ?>
+        <form id="workshop_retry_<?=$index?>" method="post" action="<?=$tabUrl('workshop_issues')?>"
+            onsubmit="return confirm('Повторить отправку? После сетевого сбоя первое сообщение могло уже прийти.');">
+            <?=bitrix_sessid_post()?>
+            <input type="hidden" name="action" value="retry_issue">
+            <input type="hidden" name="issue_id" value="<?=htmlspecialcharsbx($issueId)?>">
+        </form>
+    <?php endforeach; ?>
+</td></tr>
+<?php $tabs->BeginNextTab(); ?>
+<tr><td colspan="2">
+    <?php $actionList->DisplayList(['FIX_HEADER' => false, 'FIX_FOOTER' => false]); ?>
+</td></tr>
+<?php
+    $tabs->End();
+endif;
+require $_SERVER['DOCUMENT_ROOT'] . '/bitrix/modules/main/include/epilog_admin.php';
