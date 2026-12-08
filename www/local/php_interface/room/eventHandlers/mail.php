@@ -9,3 +9,4 @@ AddEventHandler('main', 'OnBeforeEventSend', ['\Room\Tools\ProductionUpdates', '
 \Bitrix\Main\EventManager::getInstance()->addEventHandler('main', 'OnBeforeMailSend', ['\Room\Tools\AdvanceInvoiceReminders', 'guardTransport'], false, 50);
 \Bitrix\Main\EventManager::getInstance()->addEventHandler('main', 'OnBeforeMailSend', ['\Room\Tools\ProductionUpdates', 'guardTransport'], false, 50);
 \Bitrix\Main\EventManager::getInstance()->addEventHandler('main', 'OnBeforeMailSend', ['\Room\Events\MailHandlers', 'prepareCustomerMail']);
+\Bitrix\Main\EventManager::getInstance()->addEventHandler('main', 'OnBeforePhpMail', ['\Room\Events\MailHandlers', 'encodeUtf8Subject']);

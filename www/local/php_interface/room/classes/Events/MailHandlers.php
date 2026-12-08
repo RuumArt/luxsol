@@ -16,6 +16,28 @@ Loader::includeModule('sale');
 
 class MailHandlers
 {
+    public static function encodeUtf8Subject(\Bitrix\Main\Event $event): void
+    {
+        $arguments = $event->getParameter('arguments');
+        $subject = $arguments->subject ?? '';
+        if (preg_match('/[^\x00-\x7f]/u', $subject) !== 1
+            || strpbrk($subject, "\r\n") !== false || str_contains($subject, '=?')) {
+            return;
+        }
+
+        // Encode at the transport boundary so pre-encoded subjects remain untouched.
+        $header = iconv_mime_encode('Subject', $subject, [
+            'scheme' => 'B',
+            'input-charset' => 'UTF-8',
+            'output-charset' => 'UTF-8',
+            'line-length' => 76,
+            'line-break-chars' => \Bitrix\Main\Mail\Mail::getMailEol(),
+        ]);
+        if ($header !== false) {
+            $arguments->subject = substr($header, strlen('Subject: '));
+        }
+    }
+
     public static function prepareNewOrderNotification(&$fields, &$template, $context = null): void
     {
         $types = [
